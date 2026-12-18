@@ -300,7 +300,7 @@ func GetTestServer(customIssuer string) (clientServer *httptest.Server, oidcServ
 
 func TestDefaultErrorHandlerHidesErrorDetails(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	DefaultErrorHandler(recorder, httptest.NewRequest(http.MethodGet, "/", http.NoBody), errors.New("internal detail"))
+	DefaultErrorHandler(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody), errors.New("internal detail"))
 
 	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
 	assert.NotContains(t, recorder.Body.String(), "internal detail")
@@ -308,7 +308,7 @@ func TestDefaultErrorHandlerHidesErrorDetails(t *testing.T) {
 
 func TestAuthenticateRejectsWhitespaceOnlyAuthorizationHeader(t *testing.T) {
 	middleware := NewMiddleware(env.DefaultIdentity{}, Options{HTTPClient: http.DefaultClient})
-	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
 	req.Header.Set("Authorization", "\u00a0")
 
 	_, err := middleware.Authenticate(req)
