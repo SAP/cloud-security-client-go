@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -41,6 +42,18 @@ func TestDiscoveryClientKeepsTLSConfigurationSeparate(t *testing.T) {
 	assert.Len(t, transport.TLSClientConfig.Certificates, 1)
 	assert.NotNil(t, transport.TLSClientConfig.GetClientCertificate)
 	assert.Same(t, sessionCache, transport.TLSClientConfig.ClientSessionCache)
+}
+
+func TestDiscoveryRejectsOversizedResponse(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat(" ", maxResponseBodySize+1)))
+	}))
+	t.Cleanup(server.Close)
+	u, err := url.Parse(server.URL)
+	require.NoError(t, err)
+
+	_, err = NewOIDCTenant(server.Client(), u.Host)
+	assert.ErrorContains(t, err, "response body exceeds")
 }
 
 func TestOIDCTenantRejectsJWKSRedirect(t *testing.T) {

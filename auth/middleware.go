@@ -160,7 +160,8 @@ func (m *Middleware) ClearCache() {
 	m.oidcTenants.Flush()
 }
 
-// DefaultErrorHandler responds with the error and HTTP status 401
-func DefaultErrorHandler(w http.ResponseWriter, _ *http.Request, err error) {
-	http.Error(w, err.Error(), http.StatusUnauthorized)
+// DefaultErrorHandler responds with HTTP status 401 and a generic message.
+// Use a custom Options.ErrorHandler to include error details in the response.
+func DefaultErrorHandler(w http.ResponseWriter, _ *http.Request, _ error) {
+	http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 }
