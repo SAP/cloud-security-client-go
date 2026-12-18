@@ -23,6 +23,9 @@ import (
 )
 
 const defaultJwkExpiration = 15 * time.Minute
+const maxJwkExpiration = time.Hour
+const maxJWKsCacheEntries = 1000
+const maxResponseBodySize = 1 << 20
 const appTIDHeader = "x-app_tid"
 const clientIDHeader = "x-client_id"
 const azpHeader = "x-azp"
@@ -149,13 +152,32 @@ func (ks *OIDCTenant) updateJWKsMemory(cacheKey jwksCacheKey, request JWKsReques
 	if err != nil {
 		// Rejecting proof requests must not let caller-supplied certificates fill the cache.
 		if rejected && request.ClientCertificate == "" {
-			ks.jwksCache[cacheKey] = jwksCacheEntry{expiry: expiry, accepted: false}
+			ks.storeJWKs(cacheKey, jwksCacheEntry{expiry: expiry, accepted: false})
 		}
 		return JWKsResponse{}, fmt.Errorf("error updating JWKs: %v", err)
 	}
 
-	ks.jwksCache[cacheKey] = jwksCacheEntry{response: cloneJWKsResponse(response), expiry: expiry, accepted: true}
+	ks.storeJWKs(cacheKey, jwksCacheEntry{response: cloneJWKsResponse(response), expiry: expiry, accepted: true})
 	return response, nil
+}
+
+// storeJWKs keeps the cache bounded because its keys vary with the token's app_tid, azp and client certificate.
+func (ks *OIDCTenant) storeJWKs(cacheKey jwksCacheKey, entry jwksCacheEntry) {
+	if _, exists := ks.jwksCache[cacheKey]; !exists && len(ks.jwksCache) >= maxJWKsCacheEntries {
+		now := time.Now()
+		for key, cached := range ks.jwksCache {
+			if !now.Before(cached.expiry) {
+				delete(ks.jwksCache, key)
+			}
+		}
+		for key := range ks.jwksCache {
+			if len(ks.jwksCache) < maxJWKsCacheEntries {
+				break
+			}
+			delete(ks.jwksCache, key)
+		}
+	}
+	ks.jwksCache[cacheKey] = entry
 }
 
 func (ks *OIDCTenant) getJWKsFromServer(request JWKsRequest) (JWKsResponse, time.Time, bool, error) {
@@ -182,7 +204,7 @@ func (ks *OIDCTenant) getJWKsFromServer(request JWKsRequest) (JWKsResponse, time
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := readLimited(resp.Body)
 		if readErr != nil {
 			return result, time.Time{}, false, fmt.Errorf(
 				"failed to fetch jwks from remote for client credentials %+v: %v", request.ClientInfo, readErr)
@@ -191,7 +213,11 @@ func (ks *OIDCTenant) getJWKsFromServer(request JWKsRequest) (JWKsResponse, time
 			"failed to fetch jwks from remote for client credentials %+v: (%s)", request.ClientInfo, body)
 	}
 
-	keySet, err := jwk.ParseReader(resp.Body)
+	body, err := readLimited(resp.Body)
+	if err != nil {
+		return result, time.Time{}, false, fmt.Errorf("failed to read JWK set: %w", err)
+	}
+	keySet, err := jwk.Parse(body)
 	if err != nil {
 		return result, time.Time{}, false, fmt.Errorf("failed to parse JWK set: %w", err)
 	}
@@ -204,7 +230,22 @@ func (ks *OIDCTenant) getJWKsFromServer(request JWKsRequest) (JWKsResponse, time
 	if err == nil && cacheExpiry.After(expiry) {
 		expiry = cacheExpiry
 	}
+	// A long remote max-age must not prevent key rotation from taking effect.
+	if maxExpiry := time.Now().Add(maxJwkExpiration); expiry.After(maxExpiry) {
+		expiry = maxExpiry
+	}
 	return result, expiry, false, nil
+}
+
+func readLimited(body io.Reader) ([]byte, error) {
+	content, err := io.ReadAll(io.LimitReader(body, maxResponseBodySize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > maxResponseBodySize {
+		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBodySize)
+	}
+	return content, nil
 }
 
 func cloneJWKsResponse(response JWKsResponse) JWKsResponse {
@@ -239,7 +280,7 @@ func (ks *OIDCTenant) performDiscovery(ctx context.Context, baseURL string) erro
 		return fmt.Errorf("unable to perform oidc discovery request: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readLimited(resp.Body)
 	if err != nil {
 		return fmt.Errorf("unable to read response body: %v", err)
 	}

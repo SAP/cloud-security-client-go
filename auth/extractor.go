@@ -17,7 +17,7 @@ func extractRawToken(r *http.Request) (string, error) {
 
 	if authHeader != "" {
 		splitAuthHeader := strings.Fields(strings.TrimSpace(authHeader))
-		if strings.EqualFold(splitAuthHeader[0], "bearer") && len(splitAuthHeader) == 2 {
+		if len(splitAuthHeader) == 2 && strings.EqualFold(splitAuthHeader[0], "bearer") {
 			return splitAuthHeader[1], nil
 		}
 	}

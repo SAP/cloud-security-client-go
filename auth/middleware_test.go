@@ -6,6 +6,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -295,6 +296,23 @@ func GetTestServer(customIssuer string) (clientServer *httptest.Server, oidcServ
 	server := httptest.NewTLSServer(middleware.AuthenticationHandler(GetTestHandler()))
 
 	return server, mockServer
+}
+
+func TestDefaultErrorHandlerHidesErrorDetails(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	DefaultErrorHandler(recorder, httptest.NewRequest(http.MethodGet, "/", http.NoBody), errors.New("internal detail"))
+
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+	assert.NotContains(t, recorder.Body.String(), "internal detail")
+}
+
+func TestAuthenticateRejectsWhitespaceOnlyAuthorizationHeader(t *testing.T) {
+	middleware := NewMiddleware(env.DefaultIdentity{}, Options{HTTPClient: http.DefaultClient})
+	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	req.Header.Set("Authorization", "\u00a0")
+
+	_, err := middleware.Authenticate(req)
+	assert.Error(t, err)
 }
 
 func TestGetTokenFlows_sameInstance(t *testing.T) {

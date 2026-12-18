@@ -206,6 +206,48 @@ func TestOIDCTenant_ReadJWKs(t *testing.T) {
 	}
 }
 
+func TestJWKsCacheIsBounded(t *testing.T) {
+	localServer := httptest.NewServer(NewRouter())
+	defer localServer.Close()
+	tenant := OIDCTenant{
+		jwksCache:    map[jwksCacheKey]jwksCacheEntry{},
+		httpClient:   http.DefaultClient,
+		ProviderJSON: ProviderJSON{JWKsURL: localServer.URL + "/oauth2/certs"},
+	}
+
+	for i := 0; i <= maxJWKsCacheEntries; i++ {
+		_, err := tenant.GetJWKs(ClientInfo{ClientID: "invalid-client-id", AppTID: fmt.Sprintf("app-tid-%d", i)})
+		if err == nil {
+			t.Fatal("GetJWKs() unexpectedly accepted invalid client")
+		}
+	}
+	if len(tenant.jwksCache) > maxJWKsCacheEntries {
+		t.Errorf("jwksCache has %d entries, want at most %d", len(tenant.jwksCache), maxJWKsCacheEntries)
+	}
+}
+
+func TestJWKsExpiryIsCappedForLongMaxAge(t *testing.T) {
+	localServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=315360000")
+		_, _ = w.Write([]byte(jwksJSONString))
+	}))
+	defer localServer.Close()
+	tenant := OIDCTenant{
+		jwksCache:    map[jwksCacheKey]jwksCacheEntry{},
+		httpClient:   http.DefaultClient,
+		ProviderJSON: ProviderJSON{JWKsURL: localServer.URL},
+	}
+
+	_, err := tenant.GetJWKs(ClientInfo{ClientID: "client-id"})
+	if err != nil {
+		t.Fatalf("GetJWKs() unexpected error: %v", err)
+	}
+	entry := tenant.jwksCache[(JWKsRequest{ClientInfo: ClientInfo{ClientID: "client-id"}}).cacheKey()]
+	if entry.expiry.After(time.Now().Add(maxJwkExpiration)) {
+		t.Errorf("JWKs expiry %v exceeds maximum of %v", entry.expiry, maxJwkExpiration)
+	}
+}
+
 func NewRouter() (r *mux.Router) {
 	r = mux.NewRouter()
 	r.HandleFunc("/oauth2/certs", ReturnJWKS).Methods(http.MethodGet).Headers(clientIDHeader, "client-id", appTIDHeader, "app-tid", azpHeader, "azp")

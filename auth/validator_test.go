@@ -91,6 +91,26 @@ func TestAuthMiddleware_getOIDCTenant(t *testing.T) {
 	}
 }
 
+func TestCustomDomainTenantIsCached(t *testing.T) {
+	const customIssuer = "https://custom.oidc-server.com/"
+	oidcMockServer, err := mocks.NewOIDCMockServerWithCustomIssuer(customIssuer)
+	assert.NoError(t, err)
+	defer oidcMockServer.Server.Close()
+	m := NewMiddleware(oidcMockServer.Config, Options{HTTPClient: oidcMockServer.Server.Client()})
+	claims := mocks.NewOIDCClaimsBuilder(oidcMockServer.DefaultClaims()).
+		Issuer(customIssuer).
+		IasIssuer(oidcMockServer.Server.URL).
+		Build()
+	rawToken, err := oidcMockServer.SignToken(claims, oidcMockServer.DefaultHeaders())
+	assert.NoError(t, err)
+
+	for i := 0; i < 2; i++ {
+		_, err = m.ParseAndValidateJWT(rawToken)
+		assert.NoError(t, err)
+	}
+	assert.Equal(t, 1, oidcMockServer.WellKnownHitCounter)
+}
+
 func TestVerifyIssuerLocal(t *testing.T) {
 	m := NewMiddleware(env.DefaultIdentity{
 		Domains: []string{"127.0.0.1:52421"},

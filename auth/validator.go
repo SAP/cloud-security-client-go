@@ -159,7 +159,7 @@ func (m *Middleware) getOIDCTenant(issuer, customIssuer string) (*oidcclient.OID
 			return nil, fmt.Errorf("token is unverifiable: unable to perform oidc discovery: %v", err)
 		}
 		oidcTenant = newKeySet.(*oidcclient.OIDCTenant)
-		m.oidcTenants.SetDefault(oidcTenant.(*oidcclient.OIDCTenant).ProviderJSON.Issuer, oidcTenant)
+		m.oidcTenants.SetDefault(issuer, oidcTenant)
 	}
 	return oidcTenant.(*oidcclient.OIDCTenant), nil
 }
